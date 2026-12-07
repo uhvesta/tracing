@@ -69,12 +69,12 @@ public class SimpleBaggageManager implements BaggageManager {
     }
 
     Map<String, String> getAllBaggageForCtx(TraceContext context) {
-        Map<String, String> map = this.baggagesByContext
-            .getOrDefault(context, ThreadLocal.withInitial(Collections::emptySet))
-            .get()
-            .stream()
-            .filter(s -> s.get(context) != null)
-            .collect(Collectors.toMap(Baggage::name, baggage -> baggage.get(context)));
+        ThreadLocal<Set<SimpleBaggageInScope>> threadLocal = this.baggagesByContext.get(context);
+        Map<String, String> map = threadLocal == null ? new HashMap<>()
+                : threadLocal.get()
+                    .stream()
+                    .filter(s -> s.get(context) != null)
+                    .collect(Collectors.toMap(Baggage::name, baggage -> baggage.get(context)));
         map.putAll(((SimpleTraceContext) context).baggageFromParent());
         return map;
     }
@@ -103,8 +103,11 @@ public class SimpleBaggageManager implements BaggageManager {
         if (traceContext == null) {
             return null;
         }
-        return this.baggagesByContext.getOrDefault(traceContext, ThreadLocal.withInitial(Collections::emptySet))
-            .get()
+        ThreadLocal<Set<SimpleBaggageInScope>> threadLocal = this.baggagesByContext.get(traceContext);
+        if (threadLocal == null) {
+            return null;
+        }
+        return threadLocal.get()
             .stream()
             .filter(bag -> name.equalsIgnoreCase(bag.name()))
             .findFirst()
@@ -123,11 +126,14 @@ public class SimpleBaggageManager implements BaggageManager {
         TraceContext current = simpleTracer.currentTraceContext().context();
         SimpleBaggageInScope baggage = baggageForName(current, name);
         if (baggage == null) {
-            ThreadLocal<Set<SimpleBaggageInScope>> baggages = this.baggagesByContext.getOrDefault(current,
-                    ThreadLocal.withInitial(HashSet::new));
+            ThreadLocal<Set<SimpleBaggageInScope>> baggages = this.baggagesByContext.get(current);
+            if (baggages == null) {
+                ThreadLocal<Set<SimpleBaggageInScope>> created = ThreadLocal.withInitial(HashSet::new);
+                ThreadLocal<Set<SimpleBaggageInScope>> existing = this.baggagesByContext.putIfAbsent(current, created);
+                baggages = existing != null ? existing : created;
+            }
             baggage = new SimpleBaggageInScope(simpleTracer.currentTraceContext(), name, current);
             baggages.get().add(baggage);
-            this.baggagesByContext.put(current, baggages);
         }
         return baggage;
     }
